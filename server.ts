@@ -262,8 +262,78 @@ app.get('/api/youtube/comments', async (req, res) => {
 });
 
 // =========================================================================
-// GEMINI AI ENGINE (SERVER-SIDE ONLY — model: gemini-4-hydrogen & tts)
+// GEMINI AI ENGINE (SERVER-SIDE ONLY — model: gemini-4-hydrogen with resilient fallback)
 // =========================================================================
+
+const TEXT_PRIMARY_MODEL = 'gemini-4-hydrogen';
+const TEXT_FALLBACK_MODEL = 'gemini-3.1-flash-lite';
+const TTS_PRIMARY_MODEL = 'gemini-3.8-flash-lite-tts';
+const TTS_FALLBACK_MODEL = 'gemini-3.8-flash-tts';
+
+function isTransientAiError(err: any): boolean {
+  const msg = String(err?.message || err || '');
+  const status = Number(err?.status || err?.code || 0);
+  return (
+    status === 503 ||
+    status === 429 ||
+    /503|429|UNAVAILABLE|RESOURCE_EXHAUSTED|high demand|overloaded|try again later/i.test(msg)
+  );
+}
+
+function sleep(ms: number) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function generateWithRetry(
+  ai: GoogleGenAI,
+  primaryModel: string,
+  fallbackModel: string,
+  params: Omit<Parameters<GoogleGenAI['models']['generateContent']>[0], 'model'>
+) {
+  const plan = [primaryModel, fallbackModel, primaryModel];
+  let lastErr: any = null;
+  for (let i = 0; i < plan.length; i++) {
+    try {
+      return await ai.models.generateContent({
+        model: plan[i],
+        ...params,
+      });
+    } catch (err: any) {
+      lastErr = err;
+      if (!isTransientAiError(err) || i === plan.length - 1) {
+        throw err;
+      }
+      await sleep(i === 0 ? 700 : 1100);
+    }
+  }
+  throw lastErr;
+}
+
+function formatGeminiError(err: any, fallbackMessage: string): { status: number; message: string } {
+  const raw = String(err?.message || '');
+  if (/503|UNAVAILABLE|high demand|overloaded/i.test(raw)) {
+    return {
+      status: 503,
+      message: 'Os servidores de IA estão com pico momentâneo de demanda (503). Aguarde alguns segundos e tente novamente.',
+    };
+  }
+  if (/429|RESOURCE_EXHAUSTED|quota/i.test(raw)) {
+    return {
+      status: 429,
+      message: 'Limite temporário de requisições da API Gemini atingido (429). Aguarde um minuto e tente novamente.',
+    };
+  }
+  if (/API_KEY_INVALID|API key not valid|403|PERMISSION_DENIED/i.test(raw)) {
+    return {
+      status: 403,
+      message: 'Chave GEMINI_API_KEY inválida ou sem permissão. Verifique a variável de ambiente no servidor.',
+    };
+  }
+  return {
+    status: 500,
+    message: raw && !raw.trim().startsWith('{') ? raw : fallbackMessage,
+  };
+}
 
 app.post('/api/ai/ideas', async (req, res) => {
   try {
@@ -289,8 +359,7 @@ Para CADA ideia, forneça:
 - thumbnailConcept: conceito visual detalhado para thumbnail 1280x720 (elemento focal, texto curto de 2-4 palavras, contraste)
 Não copie vídeos existentes; crie ângulos originais e diferenciados.`;
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: prompt,
       config: {
         responseMimeType: 'application/json',
@@ -323,7 +392,8 @@ Não copie vídeos existentes; crie ângulos originais e diferenciados.`;
     const parsed = JSON.parse((response.text || '{"ideas":[]}').trim());
     res.json(parsed);
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro ao gerar ideias com IA.' });
+    const formatted = formatGeminiError(err, 'Erro ao gerar ideias com IA.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -335,8 +405,7 @@ app.post('/api/ai/analyze-idea', async (req, res) => {
     const hook = safeString(req.body?.hook, 600);
     if (!title) return res.status(400).json({ error: 'Título da ideia é obrigatório.' });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: `Analise criticamente o potencial editorial desta ideia de vídeo para YouTube no nicho "${niche}":
 Título: "${title}"
 Gancho: "${hook}"
@@ -364,7 +433,8 @@ Retorne JSON com:
 
     res.json(JSON.parse((response.text || '{}').trim()));
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro ao analisar potencial da ideia.' });
+    const formatted = formatGeminiError(err, 'Erro ao analisar potencial da ideia.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -415,8 +485,7 @@ Inclua marcações breves de ritmo/cena entre colchetes quando útil (ex.: [B-RO
       instruction = `Melhore este roteiro em ${language}:\n\n${currentText}`;
     }
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: instruction,
       config: {
         systemInstruction: 'Você é um roteirista chefe especializado em canais faceless de alta retenção no YouTube. Escreva em linguagem limpa, pronta para narração humana ou sintética.',
@@ -425,7 +494,8 @@ Inclua marcações breves de ritmo/cena entre colchetes quando útil (ex.: [B-RO
 
     res.json({ text: response.text || '' });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro ao processar roteiro com IA.' });
+    const formatted = formatGeminiError(err, 'Erro ao processar roteiro com IA.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -438,8 +508,7 @@ app.post('/api/ai/seo', async (req, res) => {
     const niche = safeString(req.body?.niche, 100);
     const language = safeString(req.body?.language, 40) || 'Português (BR)';
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: `Atue como especialista em SEO para YouTube em ${language}.
 Analise o vídeo do nicho "${niche}":
 Título atual: "${title}"
@@ -473,7 +542,8 @@ Retorne JSON com:
 
     res.json(JSON.parse((response.text || '{}').trim()));
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro ao otimizar SEO com IA.' });
+    const formatted = formatGeminiError(err, 'Erro ao otimizar SEO com IA.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -484,8 +554,7 @@ app.post('/api/ai/competitor-report', async (req, res) => {
     const sampleTitles = Array.isArray(req.body?.sampleTitles) ? req.body.sampleTitles.slice(0, 30) : [];
     const niche = safeString(req.body?.niche, 100) || 'Geral';
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: `Atue como analista sênior de inteligência competitiva de YouTube (Channel Spy + Content Gap Finder + Global Content Replication).
 Nicho analisado: ${niche}
 Canais monitorados (amostra limitada a estes canais): ${JSON.stringify(competitors)}
@@ -538,7 +607,8 @@ Retorne JSON com:
 
     res.json(JSON.parse((response.text || '{}').trim()));
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro ao gerar relatório de concorrentes.' });
+    const formatted = formatGeminiError(err, 'Erro ao gerar relatório de concorrentes.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -549,8 +619,7 @@ app.post('/api/ai/demand-mining', async (req, res) => {
     const niche = safeString(req.body?.niche, 100) || 'Geral';
     if (!commentsText) return res.status(400).json({ error: 'Forneça comentários públicos para minerar demandas.' });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: `Atue como especialista em Audience Demand Mining e NLP.
 Analise a amostra de comentários públicos abaixo do nicho "${niche}":
 """
@@ -592,7 +661,8 @@ Agrupe as dúvidas, dores e desejos reais da audiência em clusters temáticos. 
 
     res.json(JSON.parse((response.text || '{"clusters":[]}').trim()));
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro no Demand Mining.' });
+    const formatted = formatGeminiError(err, 'Erro no Demand Mining.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -605,8 +675,7 @@ app.post('/api/ai/strategy', async (req, res) => {
     const language = safeString(req.body?.language, 40) || 'Português (BR)';
     const frequency = safeString(req.body?.frequency, 60) || '3 vídeos por semana';
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: `Atue como AI Content Strategist sênior para canais YouTube faceless.
 Objetivo do canal: "${goal}"
 Nicho: ${niche} | Público: ${audience} | Idioma: ${language} | Cadência desejada: ${frequency}.
@@ -646,7 +715,8 @@ Crie um plano estratégico completo de 30 dias em JSON:
 
     res.json(JSON.parse((response.text || '{}').trim()));
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro ao gerar plano de 30 dias.' });
+    const formatted = formatGeminiError(err, 'Erro ao gerar plano de 30 dias.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -657,8 +727,7 @@ app.post('/api/ai/video-scenes', async (req, res) => {
     const style = safeString(req.body?.style, 100) || 'Cinematográfico dark documentary';
     if (!scriptText) return res.status(400).json({ error: 'Selecione ou cole um roteiro primeiro.' });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: `Divida o roteiro abaixo em 6 a 10 cenas audiovisuais estruturadas para produção de vídeo dark (estilo: ${style}).
 Para cada cena retorne JSON com:
 - sceneNumber: número inteiro
@@ -700,7 +769,8 @@ ${scriptText}`,
 
     res.json(JSON.parse((response.text || '{"scenes":[]}').trim()));
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro ao decupar roteiro em cenas.' });
+    const formatted = formatGeminiError(err, 'Erro ao decupar roteiro em cenas.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -713,8 +783,7 @@ app.post('/api/ai/click-intelligence', async (req, res) => {
     const thumbA = safeString(req.body?.thumbA, 300);
     const thumbB = safeString(req.body?.thumbB, 300);
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-4-hydrogen',
+    const response = await generateWithRetry(ai, TEXT_PRIMARY_MODEL, TEXT_FALLBACK_MODEL, {
       contents: `Atue como especialista do Click Intelligence Lab para YouTube.
 Tema: "${topic}"
 Conceito A — Título: "${titleA}" | Thumbnail: "${thumbA}"
@@ -747,7 +816,8 @@ Retorne JSON com:
 
     res.json(JSON.parse((response.text || '{}').trim()));
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro no Click Intelligence Lab.' });
+    const formatted = formatGeminiError(err, 'Erro no Click Intelligence Lab.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
@@ -762,8 +832,7 @@ app.post('/api/ai/tts', async (req, res) => {
 
     if (!text) return res.status(400).json({ error: 'Texto para narração é obrigatório.' });
 
-    const response = await ai.models.generateContent({
-      model: 'gemini-3.8-flash-lite-tts',
+    const response = await generateWithRetry(ai, TTS_PRIMARY_MODEL, TTS_FALLBACK_MODEL, {
       contents: [
         {
           role: 'user',
@@ -791,7 +860,8 @@ app.post('/api/ai/tts', async (req, res) => {
     }
     res.json({ audioBase64: base64Audio, mimeType: 'audio/wav' });
   } catch (err: any) {
-    res.status(500).json({ error: err?.message || 'Erro ao gerar narração por IA.' });
+    const formatted = formatGeminiError(err, 'Erro ao gerar narração por IA.');
+    res.status(formatted.status).json({ error: formatted.message });
   }
 });
 
