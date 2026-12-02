@@ -44,6 +44,7 @@ export function ViralRadarView() {
   const [minViews, setMinViews] = useState(0);
 
   const [liveResults, setLiveResults] = useState<TrackedVideo[]>([]);
+  const [lastLiveQuery, setLastLiveQuery] = useState<string | null>(null);
   const [searchingLive, setSearchingLive] = useState(false);
   const [liveNotice, setLiveNotice] = useState<string | null>(null);
   const [showManualModal, setShowManualModal] = useState(false);
@@ -63,11 +64,54 @@ export function ViralRadarView() {
     setSearchingLive(true);
     setLiveNotice(null);
     try {
-      const q = queryText.trim() || (nicheFilter !== 'Todos' ? nicheFilter : 'documentário curiosidades');
+      const regionCode = countryFilter !== 'Todos' ? countryFilter : 'BR';
+      const resolvedLang =
+        langFilter !== 'Todos'
+          ? langFilter
+          : regionCode === 'US' || regionCode === 'GB'
+          ? 'en'
+          : regionCode === 'ES' || regionCode === 'MX'
+          ? 'es'
+          : 'pt';
+
+      const nicheQueriesEn: Record<string, string> = {
+        Sobrevivência: 'survival documentary',
+        Mistérios: 'unsolved mysteries documentary',
+        'Inteligência artificial': 'artificial intelligence documentary',
+        Finanças: 'personal finance investing economy',
+        Geografia: 'geography geopolitics explained',
+        História: 'ancient history documentary',
+      };
+      const nicheQueriesEs: Record<string, string> = {
+        Sobrevivência: 'supervivencia documental',
+        Mistérios: 'misterios sin resolver documental',
+        'Inteligência artificial': 'inteligencia artificial documental',
+        Finanças: 'finanzas personales economia',
+        Geografia: 'geografia geopolitica explicada',
+        História: 'historia documental',
+      };
+
+      const defaultQuery =
+        resolvedLang === 'en'
+          ? 'documentary mysteries explained'
+          : resolvedLang === 'es'
+          ? 'documental curiosidades historia'
+          : 'documentário curiosidades';
+
+      const mappedNicheQuery =
+        nicheFilter === 'Todos'
+          ? defaultQuery
+          : resolvedLang === 'en'
+          ? nicheQueriesEn[nicheFilter] || nicheFilter
+          : resolvedLang === 'es'
+          ? nicheQueriesEs[nicheFilter] || nicheFilter
+          : nicheFilter;
+
+      const q = queryText.trim() || mappedNicheQuery;
       const res = await api.searchYoutubeVideos({
         q,
-        regionCode: countryFilter !== 'Todos' ? countryFilter : 'BR',
-        lang: langFilter !== 'Todos' ? langFilter : 'pt',
+        regionCode,
+        lang: resolvedLang,
         period,
       });
 
@@ -119,6 +163,7 @@ export function ViralRadarView() {
         };
       });
       setLiveResults(computed);
+      setLastLiveQuery(queryText.trim());
       showToast(`${computed.length} vídeos reais carregados da YouTube Data API v3.`);
     } catch (err: any) {
       showToast(err?.message || 'Erro ao buscar no YouTube.', 'error');
@@ -203,13 +248,25 @@ export function ViralRadarView() {
           const ageDays = (now - new Date(v.publishedAt).getTime()) / 86400_000;
           if (Number.isFinite(ageDays) && ageDays > maxAgeDays + 1) return false;
         }
-        if (needle && !v.title.toLowerCase().includes(needle) && !v.channelName.toLowerCase().includes(needle) && !v.niche.toLowerCase().includes(needle)) {
+        const isFreshLiveMatch =
+          v.dataOrigin === 'youtube_api_v3' &&
+          liveResults.length > 0 &&
+          lastLiveQuery !== null &&
+          queryText.trim() === lastLiveQuery &&
+          !globalSearch.trim();
+        if (
+          needle &&
+          !isFreshLiveMatch &&
+          !v.title.toLowerCase().includes(needle) &&
+          !v.channelName.toLowerCase().includes(needle) &&
+          !v.niche.toLowerCase().includes(needle)
+        ) {
           return false;
         }
         return true;
       })
       .sort((a, b) => b.viralScore - a.viralScore);
-  }, [liveResults, liveYoutubeVideos, trackedVideos, period, nicheFilter, countryFilter, langFilter, formatFilter, minViews, queryText, globalSearch]);
+  }, [liveResults, lastLiveQuery, liveYoutubeVideos, trackedVideos, period, nicheFilter, countryFilter, langFilter, formatFilter, minViews, queryText, globalSearch]);
 
   const manualPreview = useMemo(() => {
     return computeViralAndOutlier({
@@ -244,7 +301,7 @@ export function ViralRadarView() {
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
           >
             {searchingLive ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
-            {serverStatus?.youtubeConfigured ? 'Pesquisar YouTube ao Vivo' : 'Testar Busca API v3'}
+            Pesquisar YouTube ao Vivo
           </button>
         </div>
       </div>
@@ -266,6 +323,12 @@ export function ViralRadarView() {
             <input
               value={queryText}
               onChange={(e) => setQueryText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter') {
+                  e.preventDefault();
+                  handleLiveYoutubeSearch();
+                }
+              }}
               placeholder="Palavras-chave (ex.: apagão, bunker, história, chip quântico)..."
               className="w-full bg-[#0D0F16] border border-[#25293B] rounded-lg pl-9 pr-3 py-2 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-violet-500"
             />
@@ -362,9 +425,36 @@ export function ViralRadarView() {
 
       {/* Results Grid */}
       {combinedVideos.length === 0 ? (
-        <div className="bg-[#11131B] border border-[#222534] rounded-xl p-10 text-center space-y-2">
-          <div className="text-sm font-medium text-white">Nenhum vídeo corresponde aos filtros selecionados.</div>
-          <p className="text-xs text-zinc-400">Amplie a janela temporal para 30 dias ou 1 ano ou limpe os filtros.</p>
+        <div className="bg-[#11131B] border border-[#222534] rounded-xl p-10 text-center space-y-4">
+          <div className="space-y-1.5">
+            <div className="text-sm font-medium text-white">Nenhum vídeo carregado corresponde aos filtros selecionados.</div>
+            <p className="text-xs text-zinc-400">
+              Busque vídeos reais no YouTube para esta combinação de nicho, país e janela temporal ou limpe os filtros.
+            </p>
+          </div>
+          <div className="flex items-center justify-center gap-2.5 flex-wrap">
+            <button
+              onClick={handleLiveYoutubeSearch}
+              disabled={searchingLive}
+              className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-violet-600 hover:bg-violet-500 disabled:opacity-50 text-xs font-medium text-white cursor-pointer"
+            >
+              {searchingLive ? <Loader2 className="w-4 h-4 animate-spin" /> : <Search className="w-4 h-4" />}
+              Pesquisar estes filtros no YouTube (API v3)
+            </button>
+            <button
+              onClick={() => {
+                setQueryText('');
+                setNicheFilter('Todos');
+                setCountryFilter('Todos');
+                setLangFilter('Todos');
+                setFormatFilter('all');
+                setMinViews(0);
+              }}
+              className="px-3.5 py-2 rounded-lg bg-[#171A26] border border-[#2A2E42] hover:border-zinc-500 text-xs text-zinc-200 cursor-pointer"
+            >
+              Limpar filtros
+            </button>
+          </div>
         </div>
       ) : (
         <div className="grid md:grid-cols-2 xl:grid-cols-3 gap-5">
