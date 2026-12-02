@@ -1,11 +1,11 @@
 import React from 'react';
-import { AlertTriangle, ExternalLink, Layers, Loader2, Radar, ShieldCheck, Sparkles, TrendingUp, ArrowRight } from 'lucide-react';
+import { AlertTriangle, ExternalLink, Layers, Loader2, Radar, ShieldCheck, Sparkles, TrendingUp } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DEMO_THUMBNAILS } from '../data/demoDatasets';
 import firebaseConfig from '../../firebase-applet-config.json';
 
 export function AuthGate() {
-  const { loginGoogle, enterLocalMode, authLoading, authError, authErrorCode } = useApp();
+  const { loginGoogle, authLoading, authError, authErrorCode } = useApp();
   const currentHost = typeof window !== 'undefined' ? window.location.hostname : '';
   const authorizedDomainsUrl = `https://console.firebase.google.com/project/${firebaseConfig.projectId}/authentication/settings`;
 
@@ -63,14 +63,6 @@ export function AuthGate() {
               {authLoading ? 'Conectando com Google...' : 'Entrar com Conta Google'}
             </button>
 
-            <button
-              onClick={enterLocalMode}
-              className="w-full flex items-center justify-center gap-2 px-5 py-3 rounded-lg bg-[#151823] hover:bg-[#1D2131] border border-[#262A3E] text-zinc-200 font-medium text-sm transition-colors cursor-pointer"
-            >
-              Acessar Agora (Workspace Local)
-              <ArrowRight className="w-4 h-4 text-orange-400" />
-            </button>
-
             {authError && (
               <div className="bg-[#1C1216] border border-orange-500/40 rounded-lg p-3.5 text-xs text-orange-200 space-y-2">
                 <div className="flex items-start gap-2">
@@ -99,7 +91,7 @@ export function AuthGate() {
 
             <p className="text-xs text-zinc-500 flex items-center gap-2 pt-1">
               <ShieldCheck className="w-4 h-4 text-zinc-400 shrink-0" />
-              Use Conta Google para sincronização em nuvem no Firestore ou Workspace Local para acesso imediato.
+              Seus canais, roteiros e projetos ficam isolados no Firestore por autenticação verificada.
             </p>
           </div>
         </div>

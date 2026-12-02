@@ -28,7 +28,7 @@ import { AlertsAutomationView } from './modules/AlertsAutomationView';
 import { AdminSaasView } from './modules/AdminSaasView';
 
 function WorkspaceRouter() {
-  const { user, authReady, isLocalMode, activeModule } = useApp();
+  const { user, authReady, activeModule } = useApp();
 
   if (!authReady) {
     return (
@@ -39,7 +39,7 @@ function WorkspaceRouter() {
     );
   }
 
-  if (!user && !isLocalMode) {
+  if (!user) {
     return <AuthGate />;
   }
 
