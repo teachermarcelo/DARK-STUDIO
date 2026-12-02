@@ -102,6 +102,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
   const {
     user,
     profile,
+    isLocalMode,
     activeModule,
     setActiveModule,
     globalSearch,
@@ -111,6 +112,7 @@ export function Layout({ children }: { children: React.ReactNode }) {
     setActiveChannelId,
     alerts,
     logout,
+    exitLocalMode,
     toast,
   } = useApp();
 
@@ -216,19 +218,23 @@ export function Layout({ children }: { children: React.ReactNode }) {
             />
           ) : (
             <div className="w-8 h-8 rounded-full bg-violet-600/20 text-violet-300 flex items-center justify-center text-xs font-semibold shrink-0">
-              {(user?.displayName || 'U').slice(0, 1).toUpperCase()}
+              {isLocalMode && !user ? 'WL' : (user?.displayName || 'U').slice(0, 1).toUpperCase()}
             </div>
           )}
           <div className="min-w-0">
-            <div className="text-xs font-medium text-zinc-100 truncate">{profile?.displayName || user?.displayName}</div>
-            <div className="text-[11px] text-zinc-500 truncate capitalize">
-              Plano {profile?.plan || 'free'} · {profile?.aiCreditsUsed || 0} req IA
+            <div className="text-xs font-medium text-zinc-100 truncate">
+              {isLocalMode && !user ? 'Workspace Local' : profile?.displayName || user?.displayName}
+            </div>
+            <div className="text-[11px] text-zinc-500 truncate">
+              {isLocalMode && !user
+                ? 'Salvo no navegador'
+                : `Plano ${profile?.plan || 'free'} · ${profile?.aiCreditsUsed || 0} req IA`}
             </div>
           </div>
         </div>
         <button
-          onClick={logout}
-          title="Sair"
+          onClick={isLocalMode && !user ? exitLocalMode : logout}
+          title={isLocalMode && !user ? 'Voltar ao login / Conectar Google' : 'Sair'}
           className="p-2 text-zinc-400 hover:text-white hover:bg-[#171A26] rounded-lg transition-colors shrink-0 cursor-pointer"
         >
           <LogOut className="w-4 h-4" />
