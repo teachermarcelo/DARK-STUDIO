@@ -13,7 +13,7 @@ import {
   Line,
   Legend,
 } from 'recharts';
-import { ArrowUpRight, Sparkles, Kanban, FileText, Info } from 'lucide-react';
+import { ArrowUpRight, Sparkles, Kanban, FileText, Info, RefreshCw } from 'lucide-react';
 import { useApp } from '../context/AppContext';
 import { DEMO_COMPETITORS, DEMO_DASHBOARD_CHARTS, DEMO_NICHES, DEMO_TRACKED_VIDEOS } from '../data/demoDatasets';
 import { formatCompactNumber } from '../lib/intelligenceEngine';
@@ -28,17 +28,23 @@ export function DashboardView() {
     products,
     channels,
     serverStatus,
+    liveYoutubeVideos,
+    loadingLiveYoutube,
+    syncLiveYoutube,
+    refreshServerStatus,
     navigateWithDraft,
     createProject,
     showToast,
   } = useApp();
 
-  const [includeDemoBaseline, setIncludeDemoBaseline] = useState(true);
+  const [includeDemoBaseline, setIncludeDemoBaseline] = useState(false);
+  const hasRealVideos = trackedVideos.length > 0 || liveYoutubeVideos.length > 0;
+  const showDemo = includeDemoBaseline || !hasRealVideos;
 
   const effectiveVideos = useMemo(() => {
-    if (trackedVideos.length > 0 && !includeDemoBaseline) return trackedVideos;
-    return [...trackedVideos, ...DEMO_TRACKED_VIDEOS];
-  }, [trackedVideos, includeDemoBaseline]);
+    if (!showDemo) return [...trackedVideos, ...liveYoutubeVideos];
+    return [...trackedVideos, ...liveYoutubeVideos, ...DEMO_TRACKED_VIDEOS];
+  }, [trackedVideos, liveYoutubeVideos, showDemo]);
 
   const effectiveCompetitors = useMemo(() => {
     if (competitors.length > 0 && !includeDemoBaseline) return competitors;
@@ -126,20 +132,38 @@ export function DashboardView() {
             <Info className="w-3.5 h-3.5 text-zinc-500" />
             <span>
               YouTube Data API:{' '}
-              <strong className={serverStatus?.youtubeConfigured ? 'text-emerald-400' : 'text-orange-400'}>
-                {serverStatus?.youtubeConfigured ? 'Conectada' : 'Modo Demonstração'}
-              </strong>
+              {serverStatus === null ? (
+                <strong className="text-red-400">Servidor API offline (deploy estático)</strong>
+              ) : serverStatus.youtubeConfigured ? (
+                <strong className="text-emerald-400">Conectada (Ao Vivo)</strong>
+              ) : (
+                <strong className="text-orange-400">Modo Demonstração</strong>
+              )}
             </span>
           </div>
+          {serverStatus?.youtubeConfigured ? (
+            <button
+              onClick={async () => {
+                await refreshServerStatus();
+                await syncLiveYoutube();
+                showToast('Dados ao vivo do YouTube atualizados.');
+              }}
+              disabled={loadingLiveYoutube}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-lg border bg-[#171A26] border-emerald-500/40 text-emerald-200 hover:bg-[#1E2233] disabled:opacity-60 transition-colors cursor-pointer"
+            >
+              <RefreshCw className={`w-3.5 h-3.5 ${loadingLiveYoutube ? 'animate-spin' : ''}`} />
+              {loadingLiveYoutube ? 'Sincronizando...' : 'Atualizar YouTube'}
+            </button>
+          ) : null}
           <button
             onClick={() => setIncludeDemoBaseline((v) => !v)}
             className={`px-3 py-1.5 text-xs font-medium rounded-lg border transition-colors cursor-pointer ${
-              includeDemoBaseline
+              showDemo
                 ? 'bg-[#171A26] border-violet-500/40 text-violet-200'
                 : 'bg-[#11131B] border-[#232635] text-zinc-400 hover:text-zinc-200'
             }`}
           >
-            {includeDemoBaseline ? 'Exibindo base Demo + Seus dados' : 'Somente seus dados salvos'}
+            {showDemo ? 'Exibindo base Demo + Reais' : 'Somente dados reais (API + Salvos)'}
           </button>
         </div>
       </div>
@@ -197,7 +221,12 @@ export function DashboardView() {
               <div className="p-4 flex-1 flex flex-col justify-between gap-3">
                 <div className="space-y-1.5">
                   <div className="text-[11px] text-zinc-400">
-                    {v.niche} · {v.channelName} · {v.dataOrigin === 'demo_dataset' ? 'Demonstração' : 'Monitorado'}
+                    {v.niche} · {v.channelName} ·{' '}
+                    {v.dataOrigin === 'youtube_api_v3'
+                      ? 'YouTube API'
+                      : v.dataOrigin === 'demo_dataset'
+                      ? 'Demonstração'
+                      : 'Monitorado'}
                   </div>
                   <h4 className="text-sm font-medium text-zinc-100 line-clamp-2 leading-snug">{v.title}</h4>
                   <div className="text-xs font-mono text-zinc-400 pt-1">

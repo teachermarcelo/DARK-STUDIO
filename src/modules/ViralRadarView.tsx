@@ -31,6 +31,7 @@ export function ViralRadarView() {
     navigateWithDraft,
     globalSearch,
     serverStatus,
+    liveYoutubeVideos,
     showToast,
   } = useApp();
 
@@ -181,7 +182,11 @@ export function ViralRadarView() {
   };
 
   const combinedVideos = useMemo(() => {
-    const merged = [...liveResults, ...trackedVideos, ...DEMO_TRACKED_VIDEOS];
+    const activeLive = liveResults.length > 0 ? liveResults : liveYoutubeVideos;
+    const merged =
+      activeLive.length > 0 || trackedVideos.length > 0
+        ? [...activeLive, ...trackedVideos]
+        : [...DEMO_TRACKED_VIDEOS];
     const now = Date.now();
     const maxAgeDays = period === '7d' ? 7 : period === '30d' ? 30 : 365;
     const needle = (queryText || globalSearch).trim().toLowerCase();
@@ -204,7 +209,7 @@ export function ViralRadarView() {
         return true;
       })
       .sort((a, b) => b.viralScore - a.viralScore);
-  }, [liveResults, trackedVideos, period, nicheFilter, countryFilter, langFilter, formatFilter, minViews, queryText, globalSearch]);
+  }, [liveResults, liveYoutubeVideos, trackedVideos, period, nicheFilter, countryFilter, langFilter, formatFilter, minViews, queryText, globalSearch]);
 
   const manualPreview = useMemo(() => {
     return computeViralAndOutlier({

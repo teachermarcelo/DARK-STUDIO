@@ -1,4 +1,4 @@
-import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo, useRef } from 'react';
 import { User, onAuthStateChanged } from 'firebase/auth';
 import {
   collection,
@@ -15,6 +15,7 @@ import {
 } from 'firebase/firestore';
 import { auth, db, handleFirestoreError, OperationType, signInWithGoogle, signOutUser } from '../lib/firebase';
 import { api, ServerStatus } from '../lib/api';
+import { computeOpportunityEngineScore, computeViralAndOutlier } from '../lib/intelligenceEngine';
 import {
   AlertRule,
   CompetitorChannel,
@@ -60,6 +61,10 @@ interface AppContextValue {
   isLocalMode: boolean;
   isAdmin: boolean;
   serverStatus: ServerStatus | null;
+  refreshServerStatus: () => Promise<void>;
+  liveYoutubeVideos: TrackedVideo[];
+  loadingLiveYoutube: boolean;
+  syncLiveYoutube: (queryText?: string, period?: '7d' | '30d' | '1y') => Promise<void>;
   activeModule: ModuleId;
   setActiveModule: (mod: ModuleId) => void;
   globalSearch: string;
@@ -254,6 +259,9 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const [isLocalMode, setIsLocalMode] = useState<boolean>(() => isLocalFlagEnabled());
   const [localHydrated, setLocalHydrated] = useState(false);
   const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);
+  const [liveYoutubeVideos, setLiveYoutubeVideos] = useState<TrackedVideo[]>([]);
+  const [loadingLiveYoutube, setLoadingLiveYoutube] = useState(false);
+  const hasAutoSyncedYoutubeRef = useRef(false);
 
   const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
   const [globalSearch, setGlobalSearch] = useState('');
@@ -308,13 +316,94 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setLocalHydrated(true);
   }, []);
 
-  // Load server integration status
-  useEffect(() => {
-    api
-      .getStatus()
-      .then(setServerStatus)
-      .catch(() => setServerStatus(null));
+  const refreshServerStatus = useCallback(async () => {
+    try {
+      const st = await api.getStatus();
+      setServerStatus(st);
+    } catch {
+      setServerStatus(null);
+    }
   }, []);
+
+  const syncLiveYoutube = useCallback(
+    async (queryText = 'documentário mistérios curiosidades', period: '7d' | '30d' | '1y' = '30d') => {
+      setLoadingLiveYoutube(true);
+      try {
+        const res = await api.searchYoutubeVideos({
+          q: queryText,
+          regionCode: 'BR',
+          lang: 'pt',
+          period,
+        });
+        if (res.source !== 'youtube_api_v3' || !Array.isArray(res.items)) return;
+        const mapped: TrackedVideo[] = res.items.map((item: any) => {
+          const calc = computeViralAndOutlier({
+            views: item.views,
+            publishedAt: item.publishedAt,
+            channelSubscribers: item.channelSubscribers,
+            channelMedianViews: item.channelMedianViews,
+          });
+          const opportunityScore = computeOpportunityEngineScore({
+            trend: 80,
+            viral: calc.viralScore,
+            gap: 76,
+            demand: 82,
+            channelFit: 80,
+            monetization: 75,
+          });
+          return {
+            id: `yt_${item.youtubeVideoId}`,
+            youtubeVideoId: item.youtubeVideoId,
+            title: item.title,
+            channelName: item.channelName,
+            niche: 'YouTube Ao Vivo',
+            country: item.country || 'BR',
+            language: item.language || 'pt',
+            durationSeconds: item.durationSeconds || 0,
+            isShort: Boolean(item.isShort),
+            publishedAt: item.publishedAt,
+            views: item.views || 0,
+            likes: item.likes || 0,
+            comments: item.comments || 0,
+            channelSubscribers: item.channelSubscribers || 0,
+            channelMedianViews: item.channelMedianViews || 0,
+            viewsPerHour: calc.viewsPerHour,
+            viewsPerDay: calc.viewsPerDay,
+            viralScore: calc.viralScore,
+            outlierScore: calc.outlierScore,
+            opportunityScore,
+            classification: calc.videoClassification,
+            thumbnailUrl: item.thumbnailUrl || '',
+            dataOrigin: 'youtube_api_v3',
+          };
+        });
+        setLiveYoutubeVideos(mapped);
+      } catch {
+        // Keep existing results if quota/network error occurs
+      } finally {
+        setLoadingLiveYoutube(false);
+      }
+    },
+    []
+  );
+
+  // Load server integration status on mount & window focus
+  useEffect(() => {
+    refreshServerStatus();
+    const onFocus = () => {
+      refreshServerStatus();
+    };
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
+  }, [refreshServerStatus]);
+
+  // Auto-sync live YouTube data once when YouTube API is connected
+  useEffect(() => {
+    if (serverStatus?.youtubeConfigured && !hasAutoSyncedYoutubeRef.current) {
+      hasAutoSyncedYoutubeRef.current = true;
+      syncLiveYoutube();
+    }
+  }, [serverStatus?.youtubeConfigured, syncLiveYoutube]);
 
   // Auth listener & user profile bootstrap
   useEffect(() => {
@@ -1212,6 +1301,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     isLocalMode,
     isAdmin,
     serverStatus,
+    refreshServerStatus,
+    liveYoutubeVideos,
+    loadingLiveYoutube,
+    syncLiveYoutube,
     activeModule,
     setActiveModule,
     globalSearch,
