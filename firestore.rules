@@ -1,0 +1,458 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // Core primitives
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'marcellospropaganda@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isValidOptionalString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isValidStringList(data, key, maxItems) {
+      return !(key in data) || (
+        data[key] is list &&
+        data[key].size() <= maxItems &&
+        (data[key].size() == 0 || (data[key][0] is string && data[key][0].size() <= 200))
+      );
+    }
+
+    // Validation Blueprints
+    function isValidUserProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'email', 'plan', 'aiCreditsUsed', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'email', 'photoURL', 'plan', 'activeChannelId', 'aiCreditsUsed', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid.size() <= 128 && data.uid == userId
+        && data.displayName is string && data.displayName.size() <= 120
+        && data.email is string && data.email.size() <= 200
+        && isValidOptionalString(data, 'photoURL', 500)
+        && data.plan in ['free', 'starter', 'pro', 'agency']
+        && isValidOptionalString(data, 'activeChannelId', 128)
+        && data.aiCreditsUsed is number && data.aiCreditsUsed >= 0 && data.aiCreditsUsed <= 1000000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidChannel(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'niche', 'language', 'country', 'subscribers', 'monthlyViews', 'watchHours', 'yppEligible', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'name', 'handle', 'niche', 'language', 'country', 'audience', 'goal', 'subscribers', 'monthlyViews', 'watchHours', 'yppEligible', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 120
+        && isValidOptionalString(data, 'handle', 80)
+        && data.niche is string && data.niche.size() >= 1 && data.niche.size() <= 80
+        && data.language is string && data.language.size() >= 1 && data.language.size() <= 20
+        && data.country is string && data.country.size() >= 1 && data.country.size() <= 10
+        && isValidOptionalString(data, 'audience', 200)
+        && isValidOptionalString(data, 'goal', 300)
+        && data.subscribers is number && data.subscribers >= 0
+        && data.monthlyViews is number && data.monthlyViews >= 0
+        && data.watchHours is number && data.watchHours >= 0
+        && data.yppEligible is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompetitor(data) {
+      return data.keys().hasAll(['ownerId', 'name', 'niche', 'country', 'language', 'subscribers', 'totalViews', 'videoCount', 'avgViews', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceChannelId', 'youtubeChannelId', 'name', 'handle', 'niche', 'country', 'language', 'subscribers', 'totalViews', 'videoCount', 'avgViews', 'postingFrequency', 'channelUrl', 'thumbnailUrl', 'notes', 'isDemo', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidOptionalString(data, 'workspaceChannelId', 128)
+        && isValidOptionalString(data, 'youtubeChannelId', 128)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 140
+        && isValidOptionalString(data, 'handle', 100)
+        && data.niche is string && data.niche.size() <= 80
+        && data.country is string && data.country.size() <= 10
+        && data.language is string && data.language.size() <= 20
+        && data.subscribers is number && data.subscribers >= 0
+        && data.totalViews is number && data.totalViews >= 0
+        && data.videoCount is number && data.videoCount >= 0
+        && data.avgViews is number && data.avgViews >= 0
+        && isValidOptionalString(data, 'postingFrequency', 60)
+        && isValidOptionalString(data, 'channelUrl', 300)
+        && isValidOptionalString(data, 'thumbnailUrl', 500)
+        && isValidOptionalString(data, 'notes', 1000)
+        && data.isDemo is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidVideo(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'channelName', 'niche', 'views', 'viralScore', 'outlierScore', 'opportunityScore', 'classification', 'dataOrigin', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceChannelId', 'youtubeVideoId', 'title', 'channelName', 'niche', 'country', 'language', 'durationSeconds', 'isShort', 'publishedAt', 'views', 'likes', 'comments', 'channelSubscribers', 'channelMedianViews', 'viewsPerHour', 'viewsPerDay', 'viralScore', 'outlierScore', 'opportunityScore', 'classification', 'thumbnailUrl', 'dataOrigin', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidOptionalString(data, 'workspaceChannelId', 128)
+        && isValidOptionalString(data, 'youtubeVideoId', 64)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
+        && data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 140
+        && data.niche is string && data.niche.size() <= 80
+        && isValidOptionalString(data, 'country', 10)
+        && isValidOptionalString(data, 'language', 20)
+        && (!('durationSeconds' in data) || (data.durationSeconds is number && data.durationSeconds >= 0))
+        && (!('isShort' in data) || data.isShort is bool)
+        && isValidOptionalString(data, 'publishedAt', 64)
+        && data.views is number && data.views >= 0
+        && (!('likes' in data) || (data.likes is number && data.likes >= 0))
+        && (!('comments' in data) || (data.comments is number && data.comments >= 0))
+        && (!('channelSubscribers' in data) || (data.channelSubscribers is number && data.channelSubscribers >= 0))
+        && (!('channelMedianViews' in data) || (data.channelMedianViews is number && data.channelMedianViews >= 0))
+        && (!('viewsPerHour' in data) || (data.viewsPerHour is number && data.viewsPerHour >= 0))
+        && (!('viewsPerDay' in data) || (data.viewsPerDay is number && data.viewsPerDay >= 0))
+        && data.viralScore is number && data.viralScore >= 0 && data.viralScore <= 100
+        && data.outlierScore is number && data.outlierScore >= 0
+        && data.opportunityScore is number && data.opportunityScore >= 0 && data.opportunityScore <= 100
+        && data.classification is string && data.classification.size() <= 60
+        && isValidOptionalString(data, 'thumbnailUrl', 500)
+        && data.dataOrigin in ['youtube_api_v3', 'manual_entry', 'demo_dataset']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidIdea(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'niche', 'language', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceChannelId', 'title', 'niche', 'language', 'format', 'hook', 'structure', 'seoDescription', 'thumbnailConcept', 'alternativeTitles', 'keywords', 'hashtags', 'potentialNotes', 'status', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidOptionalString(data, 'workspaceChannelId', 128)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
+        && data.niche is string && data.niche.size() <= 80
+        && data.language is string && data.language.size() <= 20
+        && isValidOptionalString(data, 'format', 80)
+        && isValidOptionalString(data, 'hook', 600)
+        && isValidOptionalString(data, 'structure', 2000)
+        && isValidOptionalString(data, 'seoDescription', 2000)
+        && isValidOptionalString(data, 'thumbnailConcept', 600)
+        && isValidStringList(data, 'alternativeTitles', 15)
+        && isValidStringList(data, 'keywords', 30)
+        && isValidStringList(data, 'hashtags', 20)
+        && isValidOptionalString(data, 'potentialNotes', 2000)
+        && data.status in ['saved', 'in_script', 'in_production', 'archived']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidScript(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'niche', 'language', 'fullText', 'wordCount', 'estimatedMinutes', 'version', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceChannelId', 'title', 'niche', 'language', 'audience', 'targetMinutes', 'style', 'tone', 'videoType', 'fullText', 'wordCount', 'estimatedMinutes', 'version', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidOptionalString(data, 'workspaceChannelId', 128)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
+        && data.niche is string && data.niche.size() <= 80
+        && data.language is string && data.language.size() <= 20
+        && isValidOptionalString(data, 'audience', 200)
+        && (!('targetMinutes' in data) || (data.targetMinutes is number && data.targetMinutes >= 1 && data.targetMinutes <= 180))
+        && isValidOptionalString(data, 'style', 80)
+        && isValidOptionalString(data, 'tone', 80)
+        && isValidOptionalString(data, 'videoType', 80)
+        && data.fullText is string && data.fullText.size() <= 40000
+        && data.wordCount is number && data.wordCount >= 0
+        && data.estimatedMinutes is number && data.estimatedMinutes >= 0
+        && data.version is number && data.version >= 1
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidThumbnail(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'headlineText', 'backgroundUrl', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceChannelId', 'title', 'headlineText', 'subText', 'backgroundUrl', 'prompt', 'textColor', 'accentColor', 'fontFamily', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidOptionalString(data, 'workspaceChannelId', 128)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 160
+        && data.headlineText is string && data.headlineText.size() <= 120
+        && isValidOptionalString(data, 'subText', 120)
+        && data.backgroundUrl is string && data.backgroundUrl.size() <= 1000
+        && isValidOptionalString(data, 'prompt', 1200)
+        && isValidOptionalString(data, 'textColor', 32)
+        && isValidOptionalString(data, 'accentColor', 32)
+        && isValidOptionalString(data, 'fontFamily', 64)
+        && isValidOptionalString(data, 'notes', 800)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'niche', 'stage', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceChannelId', 'title', 'channelName', 'niche', 'stage', 'dueDate', 'assignee', 'scriptId', 'thumbnailUrl', 'notes', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidOptionalString(data, 'workspaceChannelId', 128)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 220
+        && isValidOptionalString(data, 'channelName', 140)
+        && data.niche is string && data.niche.size() <= 80
+        && data.stage in ['ideias', 'pesquisa', 'roteiro', 'narracao', 'imagens', 'edicao', 'revisao', 'agendado', 'publicado']
+        && isValidOptionalString(data, 'dueDate', 40)
+        && isValidOptionalString(data, 'assignee', 120)
+        && isValidOptionalString(data, 'scriptId', 128)
+        && isValidOptionalString(data, 'thumbnailUrl', 500)
+        && isValidOptionalString(data, 'notes', 2000)
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProduct(data) {
+      return data.keys().hasAll(['ownerId', 'kind', 'name', 'category', 'price', 'clicks', 'conversions', 'revenueReported', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceChannelId', 'kind', 'name', 'category', 'price', 'checkoutUrl', 'description', 'clicks', 'conversions', 'revenueReported', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidOptionalString(data, 'workspaceChannelId', 128)
+        && data.kind in ['digital', 'affiliate']
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.category is string && data.category.size() <= 80
+        && data.price is number && data.price >= 0
+        && isValidOptionalString(data, 'checkoutUrl', 500)
+        && isValidOptionalString(data, 'description', 1500)
+        && data.clicks is number && data.clicks >= 0
+        && data.conversions is number && data.conversions >= 0
+        && data.revenueReported is number && data.revenueReported >= 0
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAlert(data) {
+      return data.keys().hasAll(['ownerId', 'channelName', 'triggerType', 'frequency', 'read', 'active', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'channelName', 'triggerType', 'threshold', 'frequency', 'message', 'read', 'active', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && data.channelName is string && data.channelName.size() >= 1 && data.channelName.size() <= 140
+        && data.triggerType in ['new_video', 'topic_surge', 'viral_spike', 'cadence_change']
+        && isValidOptionalString(data, 'threshold', 120)
+        && data.frequency in ['realtime', 'daily', 'weekly']
+        && isValidOptionalString(data, 'message', 400)
+        && data.read is bool
+        && data.active is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidStrategy(data) {
+      return data.keys().hasAll(['ownerId', 'title', 'goal', 'summary', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerId', 'workspaceChannelId', 'title', 'goal', 'summary', 'createdAt', 'updatedAt'])
+        && data.ownerId is string && data.ownerId.size() <= 128
+        && isValidOptionalString(data, 'workspaceChannelId', 128)
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.goal is string && data.goal.size() <= 300
+        && data.summary is string && data.summary.size() <= 8000
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /admins/{adminUid} {
+      allow get: if isVerified() && isValidId(adminUid) && (request.auth.uid == adminUid || isAdmin());
+      allow list, create, update, delete: if false;
+    }
+
+    match /users/{userId} {
+      allow get: if isVerified() && isValidId(userId) && (request.auth.uid == userId || isAdmin());
+      allow list: if isAdmin();
+      allow create: if isVerified() && isValidId(userId) && request.auth.uid == userId
+        && isValidUserProfile(incoming(), userId)
+        && (incoming().plan == 'free' || isAdmin())
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(userId) && isValidUserProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (request.auth.uid == userId && incoming().plan == existing().plan
+            && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'photoURL', 'activeChannelId', 'aiCreditsUsed', 'updatedAt']))
+        );
+      allow delete: if isAdmin() && isValidId(userId);
+    }
+
+    match /channels/{channelId} {
+      allow get: if isVerified() && isValidId(channelId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(channelId) && isValidChannel(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(channelId) && isValidChannel(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'handle', 'niche', 'language', 'country', 'audience', 'goal', 'subscribers', 'monthlyViews', 'watchHours', 'yppEligible', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(channelId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /competitors/{competitorId} {
+      allow get: if isVerified() && isValidId(competitorId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(competitorId) && isValidCompetitor(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(competitorId) && isValidCompetitor(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['workspaceChannelId', 'name', 'handle', 'niche', 'country', 'language', 'subscribers', 'totalViews', 'videoCount', 'avgViews', 'postingFrequency', 'channelUrl', 'thumbnailUrl', 'notes', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(competitorId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /videos/{videoId} {
+      allow get: if isVerified() && isValidId(videoId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(videoId) && isValidVideo(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(videoId) && isValidVideo(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['views', 'likes', 'comments', 'viewsPerHour', 'viewsPerDay', 'viralScore', 'outlierScore', 'opportunityScore', 'classification', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(videoId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /ideas/{ideaId} {
+      allow get: if isVerified() && isValidId(ideaId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(ideaId) && isValidIdea(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(ideaId) && isValidIdea(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'hook', 'structure', 'seoDescription', 'thumbnailConcept', 'alternativeTitles', 'keywords', 'hashtags', 'potentialNotes', 'status', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(ideaId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /scripts/{scriptId} {
+      allow get: if isVerified() && isValidId(scriptId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(scriptId) && isValidScript(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(scriptId) && isValidScript(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'niche', 'language', 'audience', 'targetMinutes', 'style', 'tone', 'videoType', 'fullText', 'wordCount', 'estimatedMinutes', 'version', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(scriptId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /thumbnails/{thumbnailId} {
+      allow get: if isVerified() && isValidId(thumbnailId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(thumbnailId) && isValidThumbnail(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(thumbnailId) && isValidThumbnail(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'headlineText', 'subText', 'backgroundUrl', 'prompt', 'textColor', 'accentColor', 'fontFamily', 'notes', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(thumbnailId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /projects/{projectId} {
+      allow get: if isVerified() && isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(projectId) && isValidProject(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(projectId) && isValidProject(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'channelName', 'niche', 'stage', 'dueDate', 'assignee', 'scriptId', 'thumbnailUrl', 'notes', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(projectId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /products/{productId} {
+      allow get: if isVerified() && isValidId(productId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(productId) && isValidProduct(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(productId) && isValidProduct(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'category', 'price', 'checkoutUrl', 'description', 'clicks', 'conversions', 'revenueReported', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(productId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /alerts/{alertId} {
+      allow get: if isVerified() && isValidId(alertId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(alertId) && isValidAlert(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(alertId) && isValidAlert(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['threshold', 'frequency', 'message', 'read', 'active', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(alertId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+
+    match /strategies/{strategyId} {
+      allow get: if isVerified() && isValidId(strategyId) && (existing().ownerId == request.auth.uid || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerId == request.auth.uid || isAdmin());
+      allow create: if isVerified() && isValidId(strategyId) && isValidStrategy(incoming())
+        && incoming().ownerId == request.auth.uid
+        && incoming().createdAt == request.time && incoming().updatedAt == request.time;
+      allow update: if isVerified() && isValidId(strategyId) && isValidStrategy(incoming())
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (existing().ownerId == request.auth.uid && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'goal', 'summary', 'updatedAt']))
+        );
+      allow delete: if isVerified() && isValidId(strategyId) && (existing().ownerId == request.auth.uid || isAdmin());
+    }
+  }
+}

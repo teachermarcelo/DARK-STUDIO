@@ -1,0 +1,877 @@
+import React, { createContext, useContext, useEffect, useState, useCallback, useMemo } from 'react';
+import { User, onAuthStateChanged } from 'firebase/auth';
+import {
+  collection,
+  doc,
+  getDoc,
+  setDoc,
+  updateDoc,
+  deleteDoc,
+  onSnapshot,
+  query,
+  where,
+  serverTimestamp,
+  getDocs,
+} from 'firebase/firestore';
+import { auth, db, handleFirestoreError, OperationType, signInWithGoogle, signOutUser } from '../lib/firebase';
+import { api, ServerStatus } from '../lib/api';
+import {
+  AlertRule,
+  CompetitorChannel,
+  ContentProject,
+  KanbanStage,
+  ModuleId,
+  MonetizationProduct,
+  PlanTier,
+  SavedIdea,
+  ScriptDoc,
+  StrategyPlan,
+  ThumbnailAsset,
+  TrackedVideo,
+  UserProfile,
+  WorkspaceChannel,
+} from '../types/domain';
+
+function makeSafeId(prefix: string): string {
+  const rand = Math.random().toString(36).slice(2, 10);
+  return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
+function trunc(val: string | undefined, max: number): string {
+  return (val || '').trim().slice(0, max);
+}
+
+export interface DraftNavigationPayload {
+  title?: string;
+  niche?: string;
+  language?: string;
+  hook?: string;
+  thumbnailUrl?: string;
+  scriptId?: string;
+}
+
+interface AppContextValue {
+  user: User | null;
+  profile: UserProfile | null;
+  authReady: boolean;
+  isAdmin: boolean;
+  serverStatus: ServerStatus | null;
+  activeModule: ModuleId;
+  setActiveModule: (mod: ModuleId) => void;
+  globalSearch: string;
+  setGlobalSearch: (q: string) => void;
+  activeChannelId: string; // 'all' or specific channelId
+  setActiveChannelId: (id: string) => void;
+  draftPayload: DraftNavigationPayload | null;
+  navigateWithDraft: (mod: ModuleId, payload?: DraftNavigationPayload) => void;
+  clearDraft: () => void;
+  toast: { type: 'success' | 'error' | 'info'; message: string } | null;
+  showToast: (message: string, type?: 'success' | 'error' | 'info') => void;
+
+  // Collections
+  channels: WorkspaceChannel[];
+  competitors: CompetitorChannel[];
+  trackedVideos: TrackedVideo[];
+  ideas: SavedIdea[];
+  scripts: ScriptDoc[];
+  thumbnails: ThumbnailAsset[];
+  projects: ContentProject[];
+  products: MonetizationProduct[];
+  alerts: AlertRule[];
+  strategies: StrategyPlan[];
+  allUsersAdmin: UserProfile[];
+
+  // Auth actions
+  loginGoogle: () => Promise<void>;
+  logout: () => Promise<void>;
+
+  // Mutations
+  addChannel: (data: Omit<WorkspaceChannel, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateChannel: (id: string, patch: Partial<WorkspaceChannel>) => Promise<void>;
+  deleteChannel: (id: string) => Promise<void>;
+
+  saveCompetitor: (data: Omit<CompetitorChannel, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  deleteCompetitor: (id: string) => Promise<void>;
+
+  saveTrackedVideo: (data: Omit<TrackedVideo, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  deleteTrackedVideo: (id: string) => Promise<void>;
+
+  saveIdea: (data: Omit<SavedIdea, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateIdea: (id: string, patch: Partial<SavedIdea>) => Promise<void>;
+  deleteIdea: (id: string) => Promise<void>;
+
+  saveScript: (data: Omit<ScriptDoc, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateScript: (id: string, patch: Partial<ScriptDoc>) => Promise<void>;
+  deleteScript: (id: string) => Promise<void>;
+
+  saveThumbnail: (data: Omit<ThumbnailAsset, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  deleteThumbnail: (id: string) => Promise<void>;
+
+  createProject: (data: Omit<ContentProject, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateProject: (id: string, patch: Partial<ContentProject>) => Promise<void>;
+  moveProjectStage: (id: string, stage: KanbanStage) => Promise<void>;
+  deleteProject: (id: string) => Promise<void>;
+
+  saveProduct: (data: Omit<MonetizationProduct, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateProduct: (id: string, patch: Partial<MonetizationProduct>) => Promise<void>;
+  deleteProduct: (id: string) => Promise<void>;
+
+  saveAlert: (data: Omit<AlertRule, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  updateAlert: (id: string, patch: Partial<AlertRule>) => Promise<void>;
+  deleteAlert: (id: string) => Promise<void>;
+
+  saveStrategy: (data: Omit<StrategyPlan, 'id' | 'ownerId' | 'createdAt' | 'updatedAt'>) => Promise<string>;
+  deleteStrategy: (id: string) => Promise<void>;
+
+  incrementAiCredit: (amount?: number) => Promise<void>;
+  adminUpdateUserPlan: (uid: string, plan: PlanTier) => Promise<void>;
+  refreshAdminUsers: () => Promise<void>;
+}
+
+const AppContext = createContext<AppContextValue | null>(null);
+
+export function AppProvider({ children }: { children: React.ReactNode }) {
+  const [user, setUser] = useState<User | null>(null);
+  const [profile, setProfile] = useState<UserProfile | null>(null);
+  const [authReady, setAuthReady] = useState(false);
+  const [serverStatus, setServerStatus] = useState<ServerStatus | null>(null);
+
+  const [activeModule, setActiveModule] = useState<ModuleId>('dashboard');
+  const [globalSearch, setGlobalSearch] = useState('');
+  const [activeChannelId, setActiveChannelIdState] = useState<string>('all');
+  const [draftPayload, setDraftPayload] = useState<DraftNavigationPayload | null>(null);
+  const [toast, setToast] = useState<{ type: 'success' | 'error' | 'info'; message: string } | null>(null);
+
+  const [channels, setChannels] = useState<WorkspaceChannel[]>([]);
+  const [competitors, setCompetitors] = useState<CompetitorChannel[]>([]);
+  const [trackedVideos, setTrackedVideos] = useState<TrackedVideo[]>([]);
+  const [ideas, setIdeas] = useState<SavedIdea[]>([]);
+  const [scripts, setScripts] = useState<ScriptDoc[]>([]);
+  const [thumbnails, setThumbnails] = useState<ThumbnailAsset[]>([]);
+  const [projects, setProjects] = useState<ContentProject[]>([]);
+  const [products, setProducts] = useState<MonetizationProduct[]>([]);
+  const [alerts, setAlerts] = useState<AlertRule[]>([]);
+  const [strategies, setStrategies] = useState<StrategyPlan[]>([]);
+  const [allUsersAdmin, setAllUsersAdmin] = useState<UserProfile[]>([]);
+
+  const isAdmin = useMemo(() => {
+    return Boolean(user?.emailVerified && user?.email === 'marcellospropaganda@gmail.com');
+  }, [user]);
+
+  const showToast = useCallback((message: string, type: 'success' | 'error' | 'info' = 'success') => {
+    setToast({ type, message });
+    setTimeout(() => {
+      setToast((prev) => (prev?.message === message ? null : prev));
+    }, 4000);
+  }, []);
+
+  const navigateWithDraft = useCallback((mod: ModuleId, payload?: DraftNavigationPayload) => {
+    if (payload) setDraftPayload(payload);
+    setActiveModule(mod);
+  }, []);
+
+  const clearDraft = useCallback(() => setDraftPayload(null), []);
+
+  // Load server integration status
+  useEffect(() => {
+    api
+      .getStatus()
+      .then(setServerStatus)
+      .catch(() => setServerStatus(null));
+  }, []);
+
+  // Auth listener & user profile bootstrap
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, async (fbUser) => {
+      setUser(fbUser);
+      if (!fbUser) {
+        setProfile(null);
+        setChannels([]);
+        setCompetitors([]);
+        setTrackedVideos([]);
+        setIdeas([]);
+        setScripts([]);
+        setThumbnails([]);
+        setProjects([]);
+        setProducts([]);
+        setAlerts([]);
+        setStrategies([]);
+        setAuthReady(true);
+        return;
+      }
+
+      try {
+        const userRef = doc(db, 'users', fbUser.uid);
+        const snap = await getDoc(userRef);
+        if (!snap.exists()) {
+          const initialPlan: PlanTier =
+            fbUser.email === 'marcellospropaganda@gmail.com' && fbUser.emailVerified ? 'agency' : 'free';
+          const newProfile = {
+            uid: fbUser.uid,
+            displayName: trunc(fbUser.displayName || 'Criador DarkStudio', 120),
+            email: trunc(fbUser.email || '', 200),
+            photoURL: trunc(fbUser.photoURL || '', 500),
+            plan: initialPlan,
+            activeChannelId: 'all',
+            aiCreditsUsed: 0,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          };
+          await setDoc(userRef, newProfile);
+          setProfile({ ...newProfile, createdAt: new Date(), updatedAt: new Date() });
+        } else {
+          const data = snap.data() as UserProfile;
+          setProfile(data);
+          if (data.activeChannelId) setActiveChannelIdState(data.activeChannelId);
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.WRITE, `users/${fbUser.uid}`);
+      } finally {
+        setAuthReady(true);
+      }
+    });
+    return () => unsub();
+  }, []);
+
+  // Real-time Firestore subscriptions (strictly gated on authReady && user)
+  useEffect(() => {
+    if (!authReady || !user) return;
+    const uid = user.uid;
+
+    const subscribe = <T extends { id: string }>(
+      colName: string,
+      setter: React.Dispatch<React.SetStateAction<T[]>>
+    ) => {
+      const q = query(collection(db, colName), where('ownerId', '==', uid));
+      return onSnapshot(
+        q,
+        (snap) => {
+          const rows = snap.docs.map((d) => ({ id: d.id, ...(d.data() as Omit<T, 'id'>) })) as T[];
+          setter(rows);
+        },
+        (err) => handleFirestoreError(err, OperationType.LIST, colName)
+      );
+    };
+
+    const unsubs = [
+      subscribe<WorkspaceChannel>('channels', setChannels),
+      subscribe<CompetitorChannel>('competitors', setCompetitors),
+      subscribe<TrackedVideo>('videos', setTrackedVideos),
+      subscribe<SavedIdea>('ideas', setIdeas),
+      subscribe<ScriptDoc>('scripts', setScripts),
+      subscribe<ThumbnailAsset>('thumbnails', setThumbnails),
+      subscribe<ContentProject>('projects', setProjects),
+      subscribe<MonetizationProduct>('products', setProducts),
+      subscribe<AlertRule>('alerts', setAlerts),
+      subscribe<StrategyPlan>('strategies', setStrategies),
+    ];
+
+    const unsubProfile = onSnapshot(
+      doc(db, 'users', uid),
+      (snap) => {
+        if (snap.exists()) setProfile(snap.data() as UserProfile);
+      },
+      (err) => handleFirestoreError(err, OperationType.GET, `users/${uid}`)
+    );
+
+    return () => {
+      unsubs.forEach((u) => u());
+      unsubProfile();
+    };
+  }, [authReady, user]);
+
+  const setActiveChannelId = useCallback(
+    (id: string) => {
+      setActiveChannelIdState(id);
+      if (user) {
+        updateDoc(doc(db, 'users', user.uid), {
+          activeChannelId: trunc(id, 128),
+          updatedAt: serverTimestamp(),
+        }).catch(() => {});
+      }
+    },
+    [user]
+  );
+
+  const loginGoogle = useCallback(async () => {
+    try {
+      await signInWithGoogle();
+      showToast('Sessão iniciada com Google.');
+    } catch (err: any) {
+      showToast(err?.message || 'Não foi possível concluir o login.', 'error');
+    }
+  }, [showToast]);
+
+  const logout = useCallback(async () => {
+    await signOutUser();
+    showToast('Sessão encerrada.', 'info');
+  }, [showToast]);
+
+  const requireUid = () => {
+    if (!user) throw new Error('Usuário não autenticado.');
+    return user.uid;
+  };
+
+  // --- CRUD Mutations ---
+  const addChannel: AppContextValue['addChannel'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('ch');
+    const path = `channels/${id}`;
+    try {
+      await setDoc(doc(db, 'channels', id), {
+        ownerId: uid,
+        name: trunc(data.name, 120) || 'Novo Canal',
+        handle: trunc(data.handle, 80),
+        niche: trunc(data.niche, 80) || 'Curiosidades',
+        language: trunc(data.language, 20) || 'pt',
+        country: trunc(data.country, 10) || 'BR',
+        audience: trunc(data.audience, 200),
+        goal: trunc(data.goal, 300),
+        subscribers: Math.max(0, Number(data.subscribers) || 0),
+        monthlyViews: Math.max(0, Number(data.monthlyViews) || 0),
+        watchHours: Math.max(0, Number(data.watchHours) || 0),
+        yppEligible: Boolean(data.yppEligible),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, path);
+    }
+  };
+
+  const updateChannel: AppContextValue['updateChannel'] = async (id, patch) => {
+    requireUid();
+    const path = `channels/${id}`;
+    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.name !== undefined) clean.name = trunc(patch.name, 120);
+    if (patch.handle !== undefined) clean.handle = trunc(patch.handle, 80);
+    if (patch.niche !== undefined) clean.niche = trunc(patch.niche, 80);
+    if (patch.language !== undefined) clean.language = trunc(patch.language, 20);
+    if (patch.country !== undefined) clean.country = trunc(patch.country, 10);
+    if (patch.audience !== undefined) clean.audience = trunc(patch.audience, 200);
+    if (patch.goal !== undefined) clean.goal = trunc(patch.goal, 300);
+    if (patch.subscribers !== undefined) clean.subscribers = Math.max(0, Number(patch.subscribers) || 0);
+    if (patch.monthlyViews !== undefined) clean.monthlyViews = Math.max(0, Number(patch.monthlyViews) || 0);
+    if (patch.watchHours !== undefined) clean.watchHours = Math.max(0, Number(patch.watchHours) || 0);
+    if (patch.yppEligible !== undefined) clean.yppEligible = Boolean(patch.yppEligible);
+    try {
+      await updateDoc(doc(db, 'channels', id), clean);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, path);
+    }
+  };
+
+  const deleteChannel = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'channels', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `channels/${id}`);
+    }
+  };
+
+  const saveCompetitor: AppContextValue['saveCompetitor'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('comp');
+    try {
+      await setDoc(doc(db, 'competitors', id), {
+        ownerId: uid,
+        workspaceChannelId: trunc(data.workspaceChannelId || activeChannelId, 128),
+        youtubeChannelId: trunc(data.youtubeChannelId, 128),
+        name: trunc(data.name, 140) || 'Canal Concorrente',
+        handle: trunc(data.handle, 100),
+        niche: trunc(data.niche, 80) || 'Geral',
+        country: trunc(data.country, 10) || 'BR',
+        language: trunc(data.language, 20) || 'pt',
+        subscribers: Math.max(0, Number(data.subscribers) || 0),
+        totalViews: Math.max(0, Number(data.totalViews) || 0),
+        videoCount: Math.max(0, Number(data.videoCount) || 0),
+        avgViews: Math.max(0, Number(data.avgViews) || 0),
+        postingFrequency: trunc(data.postingFrequency, 60),
+        channelUrl: trunc(data.channelUrl, 300),
+        thumbnailUrl: trunc(data.thumbnailUrl, 500),
+        notes: trunc(data.notes, 1000),
+        isDemo: Boolean(data.isDemo),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `competitors/${id}`);
+    }
+  };
+
+  const deleteCompetitor = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'competitors', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `competitors/${id}`);
+    }
+  };
+
+  const saveTrackedVideo: AppContextValue['saveTrackedVideo'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('vid');
+    try {
+      await setDoc(doc(db, 'videos', id), {
+        ownerId: uid,
+        workspaceChannelId: trunc(data.workspaceChannelId || activeChannelId, 128),
+        youtubeVideoId: trunc(data.youtubeVideoId, 64),
+        title: trunc(data.title, 220) || 'Vídeo sem título',
+        channelName: trunc(data.channelName, 140) || 'Canal',
+        niche: trunc(data.niche, 80) || 'Geral',
+        country: trunc(data.country || 'BR', 10),
+        language: trunc(data.language || 'pt', 20),
+        durationSeconds: Math.max(0, Number(data.durationSeconds) || 0),
+        isShort: Boolean(data.isShort),
+        publishedAt: trunc(data.publishedAt || new Date().toISOString(), 64),
+        views: Math.max(0, Number(data.views) || 0),
+        likes: Math.max(0, Number(data.likes) || 0),
+        comments: Math.max(0, Number(data.comments) || 0),
+        channelSubscribers: Math.max(0, Number(data.channelSubscribers) || 0),
+        channelMedianViews: Math.max(0, Number(data.channelMedianViews) || 0),
+        viewsPerHour: Math.max(0, Number(data.viewsPerHour) || 0),
+        viewsPerDay: Math.max(0, Number(data.viewsPerDay) || 0),
+        viralScore: Math.min(100, Math.max(0, Number(data.viralScore) || 0)),
+        outlierScore: Math.max(0, Number(data.outlierScore) || 0),
+        opportunityScore: Math.min(100, Math.max(0, Number(data.opportunityScore) || 0)),
+        classification: trunc(data.classification, 60) || 'Em crescimento',
+        thumbnailUrl: trunc(data.thumbnailUrl, 500),
+        dataOrigin: data.dataOrigin || 'manual_entry',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `videos/${id}`);
+    }
+  };
+
+  const deleteTrackedVideo = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'videos', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `videos/${id}`);
+    }
+  };
+
+  const saveIdea: AppContextValue['saveIdea'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('idea');
+    try {
+      await setDoc(doc(db, 'ideas', id), {
+        ownerId: uid,
+        workspaceChannelId: trunc(data.workspaceChannelId || activeChannelId, 128),
+        title: trunc(data.title, 220) || 'Nova ideia',
+        niche: trunc(data.niche, 80) || 'Geral',
+        language: trunc(data.language, 20) || 'pt',
+        format: trunc(data.format, 80),
+        hook: trunc(data.hook, 600),
+        structure: trunc(data.structure, 2000),
+        seoDescription: trunc(data.seoDescription, 2000),
+        thumbnailConcept: trunc(data.thumbnailConcept, 600),
+        alternativeTitles: (data.alternativeTitles || []).slice(0, 15).map((s) => trunc(s, 200)),
+        keywords: (data.keywords || []).slice(0, 30).map((s) => trunc(s, 100)),
+        hashtags: (data.hashtags || []).slice(0, 20).map((s) => trunc(s, 80)),
+        potentialNotes: trunc(data.potentialNotes, 2000),
+        status: data.status || 'saved',
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `ideas/${id}`);
+    }
+  };
+
+  const updateIdea: AppContextValue['updateIdea'] = async (id, patch) => {
+    requireUid();
+    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.title !== undefined) clean.title = trunc(patch.title, 220);
+    if (patch.status !== undefined) clean.status = patch.status;
+    if (patch.potentialNotes !== undefined) clean.potentialNotes = trunc(patch.potentialNotes, 2000);
+    try {
+      await updateDoc(doc(db, 'ideas', id), clean);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `ideas/${id}`);
+    }
+  };
+
+  const deleteIdea = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'ideas', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `ideas/${id}`);
+    }
+  };
+
+  const saveScript: AppContextValue['saveScript'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('scr');
+    try {
+      await setDoc(doc(db, 'scripts', id), {
+        ownerId: uid,
+        workspaceChannelId: trunc(data.workspaceChannelId || activeChannelId, 128),
+        title: trunc(data.title, 220) || 'Roteiro sem título',
+        niche: trunc(data.niche, 80) || 'Geral',
+        language: trunc(data.language, 20) || 'pt',
+        audience: trunc(data.audience, 200),
+        targetMinutes: Math.min(180, Math.max(1, Number(data.targetMinutes) || 10)),
+        style: trunc(data.style, 80),
+        tone: trunc(data.tone, 80),
+        videoType: trunc(data.videoType, 80),
+        fullText: (data.fullText || '').slice(0, 40000),
+        wordCount: Math.max(0, Number(data.wordCount) || 0),
+        estimatedMinutes: Math.max(0, Number(data.estimatedMinutes) || 0),
+        version: Math.max(1, Number(data.version) || 1),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `scripts/${id}`);
+    }
+  };
+
+  const updateScript: AppContextValue['updateScript'] = async (id, patch) => {
+    requireUid();
+    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.title !== undefined) clean.title = trunc(patch.title, 220);
+    if (patch.fullText !== undefined) clean.fullText = patch.fullText.slice(0, 40000);
+    if (patch.wordCount !== undefined) clean.wordCount = Math.max(0, Number(patch.wordCount) || 0);
+    if (patch.estimatedMinutes !== undefined) clean.estimatedMinutes = Math.max(0, Number(patch.estimatedMinutes) || 0);
+    if (patch.version !== undefined) clean.version = Math.max(1, Number(patch.version) || 1);
+    try {
+      await updateDoc(doc(db, 'scripts', id), clean);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `scripts/${id}`);
+    }
+  };
+
+  const deleteScript = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'scripts', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `scripts/${id}`);
+    }
+  };
+
+  const saveThumbnail: AppContextValue['saveThumbnail'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('thb');
+    try {
+      await setDoc(doc(db, 'thumbnails', id), {
+        ownerId: uid,
+        workspaceChannelId: trunc(data.workspaceChannelId || activeChannelId, 128),
+        title: trunc(data.title, 160) || 'Thumbnail sem título',
+        headlineText: trunc(data.headlineText, 120),
+        subText: trunc(data.subText, 120),
+        backgroundUrl: trunc(data.backgroundUrl, 1000) || '/src/assets/images/thumb_blackout_survival_1796243451699.jpg',
+        prompt: trunc(data.prompt, 1200),
+        textColor: trunc(data.textColor || '#FFFFFF', 32),
+        accentColor: trunc(data.accentColor || '#F97316', 32),
+        fontFamily: trunc(data.fontFamily || 'Plus Jakarta Sans', 64),
+        notes: trunc(data.notes, 800),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `thumbnails/${id}`);
+    }
+  };
+
+  const deleteThumbnail = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'thumbnails', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `thumbnails/${id}`);
+    }
+  };
+
+  const createProject: AppContextValue['createProject'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('prj');
+    try {
+      await setDoc(doc(db, 'projects', id), {
+        ownerId: uid,
+        workspaceChannelId: trunc(data.workspaceChannelId || activeChannelId, 128),
+        title: trunc(data.title, 220) || 'Novo projeto de vídeo',
+        channelName: trunc(data.channelName, 140),
+        niche: trunc(data.niche, 80) || 'Geral',
+        stage: data.stage || 'ideias',
+        dueDate: trunc(data.dueDate, 40),
+        assignee: trunc(data.assignee || user?.displayName || 'Equipe', 120),
+        scriptId: trunc(data.scriptId, 128),
+        thumbnailUrl: trunc(data.thumbnailUrl, 500),
+        notes: trunc(data.notes, 2000),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `projects/${id}`);
+    }
+  };
+
+  const updateProject: AppContextValue['updateProject'] = async (id, patch) => {
+    requireUid();
+    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.title !== undefined) clean.title = trunc(patch.title, 220);
+    if (patch.stage !== undefined) clean.stage = patch.stage;
+    if (patch.dueDate !== undefined) clean.dueDate = trunc(patch.dueDate, 40);
+    if (patch.assignee !== undefined) clean.assignee = trunc(patch.assignee, 120);
+    if (patch.notes !== undefined) clean.notes = trunc(patch.notes, 2000);
+    if (patch.thumbnailUrl !== undefined) clean.thumbnailUrl = trunc(patch.thumbnailUrl, 500);
+    try {
+      await updateDoc(doc(db, 'projects', id), clean);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `projects/${id}`);
+    }
+  };
+
+  const moveProjectStage = async (id: string, stage: KanbanStage) => {
+    await updateProject(id, { stage });
+  };
+
+  const deleteProject = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'projects', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `projects/${id}`);
+    }
+  };
+
+  const saveProduct: AppContextValue['saveProduct'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('prd');
+    try {
+      await setDoc(doc(db, 'products', id), {
+        ownerId: uid,
+        workspaceChannelId: trunc(data.workspaceChannelId || activeChannelId, 128),
+        kind: data.kind || 'digital',
+        name: trunc(data.name, 160) || 'Produto',
+        category: trunc(data.category, 80) || 'E-book',
+        price: Math.max(0, Number(data.price) || 0),
+        checkoutUrl: trunc(data.checkoutUrl, 500),
+        description: trunc(data.description, 1500),
+        clicks: Math.max(0, Number(data.clicks) || 0),
+        conversions: Math.max(0, Number(data.conversions) || 0),
+        revenueReported: Math.max(0, Number(data.revenueReported) || 0),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `products/${id}`);
+    }
+  };
+
+  const updateProduct: AppContextValue['updateProduct'] = async (id, patch) => {
+    requireUid();
+    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.clicks !== undefined) clean.clicks = Math.max(0, Number(patch.clicks) || 0);
+    if (patch.conversions !== undefined) clean.conversions = Math.max(0, Number(patch.conversions) || 0);
+    if (patch.revenueReported !== undefined) clean.revenueReported = Math.max(0, Number(patch.revenueReported) || 0);
+    if (patch.price !== undefined) clean.price = Math.max(0, Number(patch.price) || 0);
+    try {
+      await updateDoc(doc(db, 'products', id), clean);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `products/${id}`);
+    }
+  };
+
+  const deleteProduct = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'products', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `products/${id}`);
+    }
+  };
+
+  const saveAlert: AppContextValue['saveAlert'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('alr');
+    try {
+      await setDoc(doc(db, 'alerts', id), {
+        ownerId: uid,
+        channelName: trunc(data.channelName, 140) || 'Canal Monitorado',
+        triggerType: data.triggerType || 'new_video',
+        threshold: trunc(data.threshold, 120),
+        frequency: data.frequency || 'daily',
+        message: trunc(data.message, 400),
+        read: Boolean(data.read),
+        active: data.active !== false,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `alerts/${id}`);
+    }
+  };
+
+  const updateAlert: AppContextValue['updateAlert'] = async (id, patch) => {
+    requireUid();
+    const clean: Record<string, unknown> = { updatedAt: serverTimestamp() };
+    if (patch.read !== undefined) clean.read = Boolean(patch.read);
+    if (patch.active !== undefined) clean.active = Boolean(patch.active);
+    if (patch.frequency !== undefined) clean.frequency = patch.frequency;
+    try {
+      await updateDoc(doc(db, 'alerts', id), clean);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `alerts/${id}`);
+    }
+  };
+
+  const deleteAlert = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'alerts', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `alerts/${id}`);
+    }
+  };
+
+  const saveStrategy: AppContextValue['saveStrategy'] = async (data) => {
+    const uid = requireUid();
+    const id = makeSafeId('str');
+    try {
+      await setDoc(doc(db, 'strategies', id), {
+        ownerId: uid,
+        workspaceChannelId: trunc(data.workspaceChannelId || activeChannelId, 128),
+        title: trunc(data.title, 200) || 'Plano Estratégico 30 Dias',
+        goal: trunc(data.goal, 300),
+        summary: (data.summary || '').slice(0, 8000),
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+      });
+      return id;
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `strategies/${id}`);
+    }
+  };
+
+  const deleteStrategy = async (id: string) => {
+    requireUid();
+    try {
+      await deleteDoc(doc(db, 'strategies', id));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.DELETE, `strategies/${id}`);
+    }
+  };
+
+  const incrementAiCredit = async (amount = 1) => {
+    if (!user || !profile) return;
+    try {
+      await updateDoc(doc(db, 'users', user.uid), {
+        aiCreditsUsed: (profile.aiCreditsUsed || 0) + amount,
+        updatedAt: serverTimestamp(),
+      });
+    } catch {
+      // non-fatal credit metric update
+    }
+  };
+
+  const refreshAdminUsers = useCallback(async () => {
+    if (!isAdmin) return;
+    try {
+      const snap = await getDocs(collection(db, 'users'));
+      setAllUsersAdmin(snap.docs.map((d) => d.data() as UserProfile));
+    } catch (err) {
+      handleFirestoreError(err, OperationType.LIST, 'users');
+    }
+  }, [isAdmin]);
+
+  const adminUpdateUserPlan = async (uid: string, plan: PlanTier) => {
+    if (!isAdmin) return;
+    try {
+      await updateDoc(doc(db, 'users', uid), {
+        plan,
+        updatedAt: serverTimestamp(),
+      });
+      await refreshAdminUsers();
+      showToast(`Plano atualizado para ${plan.toUpperCase()}.`);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `users/${uid}`);
+    }
+  };
+
+  const value: AppContextValue = {
+    user,
+    profile,
+    authReady,
+    isAdmin,
+    serverStatus,
+    activeModule,
+    setActiveModule,
+    globalSearch,
+    setGlobalSearch,
+    activeChannelId,
+    setActiveChannelId,
+    draftPayload,
+    navigateWithDraft,
+    clearDraft,
+    toast,
+    showToast,
+    channels,
+    competitors,
+    trackedVideos,
+    ideas,
+    scripts,
+    thumbnails,
+    projects,
+    products,
+    alerts,
+    strategies,
+    allUsersAdmin,
+    loginGoogle,
+    logout,
+    addChannel,
+    updateChannel,
+    deleteChannel,
+    saveCompetitor,
+    deleteCompetitor,
+    saveTrackedVideo,
+    deleteTrackedVideo,
+    saveIdea,
+    updateIdea,
+    deleteIdea,
+    saveScript,
+    updateScript,
+    deleteScript,
+    saveThumbnail,
+    deleteThumbnail,
+    createProject,
+    updateProject,
+    moveProjectStage,
+    deleteProject,
+    saveProduct,
+    updateProduct,
+    deleteProduct,
+    saveAlert,
+    updateAlert,
+    deleteAlert,
+    saveStrategy,
+    deleteStrategy,
+    incrementAiCredit,
+    adminUpdateUserPlan,
+    refreshAdminUsers,
+  };
+
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}
+
+export function useApp() {
+  const ctx = useContext(AppContext);
+  if (!ctx) throw new Error('useApp deve ser usado dentro de AppProvider');
+  return ctx;
+}

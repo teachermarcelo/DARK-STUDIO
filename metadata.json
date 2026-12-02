@@ -1,0 +1,6 @@
+{
+  "name": "DARKSTUDIO AI",
+  "description": "Plataforma SaaS de inteligência de mercado, pesquisa viral, criação com IA e automação para canais YouTube.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

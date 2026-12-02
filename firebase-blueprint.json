@@ -1,0 +1,295 @@
+{
+  "entities": {
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "Private user account profile and SaaS subscription metadata.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "displayName": { "type": "string", "maxLength": 120 },
+        "email": { "type": "string", "format": "email", "maxLength": 200 },
+        "photoURL": { "type": "string", "maxLength": 500 },
+        "plan": { "type": "string", "enum": ["free", "starter", "pro", "agency"] },
+        "activeChannelId": { "type": "string", "maxLength": 128 },
+        "aiCreditsUsed": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["uid", "displayName", "email", "plan", "aiCreditsUsed", "createdAt", "updatedAt"]
+    },
+    "Channel": {
+      "title": "Channel",
+      "description": "User-managed YouTube channel workspace for Multi-Channel Manager.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "name": { "type": "string", "maxLength": 120 },
+        "handle": { "type": "string", "maxLength": 80 },
+        "niche": { "type": "string", "maxLength": 80 },
+        "language": { "type": "string", "maxLength": 20 },
+        "country": { "type": "string", "maxLength": 10 },
+        "audience": { "type": "string", "maxLength": 200 },
+        "goal": { "type": "string", "maxLength": 300 },
+        "subscribers": { "type": "number" },
+        "monthlyViews": { "type": "number" },
+        "watchHours": { "type": "number" },
+        "yppEligible": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "niche", "language", "country", "subscribers", "monthlyViews", "watchHours", "yppEligible", "createdAt", "updatedAt"]
+    },
+    "Competitor": {
+      "title": "Competitor",
+      "description": "Monitored competitor YouTube channel for Channel Radar and Channel Spy.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceChannelId": { "type": "string", "maxLength": 128 },
+        "youtubeChannelId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 140 },
+        "handle": { "type": "string", "maxLength": 100 },
+        "niche": { "type": "string", "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 10 },
+        "language": { "type": "string", "maxLength": 20 },
+        "subscribers": { "type": "number" },
+        "totalViews": { "type": "number" },
+        "videoCount": { "type": "number" },
+        "avgViews": { "type": "number" },
+        "postingFrequency": { "type": "string", "maxLength": 60 },
+        "channelUrl": { "type": "string", "maxLength": 300 },
+        "thumbnailUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 1000 },
+        "isDemo": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "name", "niche", "country", "language", "subscribers", "totalViews", "videoCount", "avgViews", "isDemo", "createdAt", "updatedAt"]
+    },
+    "TrackedVideo": {
+      "title": "TrackedVideo",
+      "description": "Tracked YouTube video with Viral Score, Outlier Score, and Opportunity Engine metrics.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceChannelId": { "type": "string", "maxLength": 128 },
+        "youtubeVideoId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 220 },
+        "channelName": { "type": "string", "maxLength": 140 },
+        "niche": { "type": "string", "maxLength": 80 },
+        "country": { "type": "string", "maxLength": 10 },
+        "language": { "type": "string", "maxLength": 20 },
+        "durationSeconds": { "type": "number" },
+        "isShort": { "type": "boolean" },
+        "publishedAt": { "type": "string", "maxLength": 64 },
+        "views": { "type": "number" },
+        "likes": { "type": "number" },
+        "comments": { "type": "number" },
+        "channelSubscribers": { "type": "number" },
+        "channelMedianViews": { "type": "number" },
+        "viewsPerHour": { "type": "number" },
+        "viewsPerDay": { "type": "number" },
+        "viralScore": { "type": "number" },
+        "outlierScore": { "type": "number" },
+        "opportunityScore": { "type": "number" },
+        "classification": { "type": "string", "maxLength": 60 },
+        "thumbnailUrl": { "type": "string", "maxLength": 500 },
+        "dataOrigin": { "type": "string", "enum": ["youtube_api_v3", "manual_entry", "demo_dataset"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "channelName", "niche", "views", "viralScore", "outlierScore", "opportunityScore", "classification", "dataOrigin", "createdAt", "updatedAt"]
+    },
+    "SavedIdea": {
+      "title": "SavedIdea",
+      "description": "AI-generated or demand-mined YouTube video idea saved by the user.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceChannelId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 220 },
+        "niche": { "type": "string", "maxLength": 80 },
+        "language": { "type": "string", "maxLength": 20 },
+        "format": { "type": "string", "maxLength": 80 },
+        "hook": { "type": "string", "maxLength": 600 },
+        "structure": { "type": "string", "maxLength": 2000 },
+        "seoDescription": { "type": "string", "maxLength": 2000 },
+        "thumbnailConcept": { "type": "string", "maxLength": 600 },
+        "alternativeTitles": { "type": "array" },
+        "keywords": { "type": "array" },
+        "hashtags": { "type": "array" },
+        "potentialNotes": { "type": "string", "maxLength": 2000 },
+        "status": { "type": "string", "enum": ["saved", "in_script", "in_production", "archived"] },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "niche", "language", "status", "createdAt", "updatedAt"]
+    },
+    "ScriptDoc": {
+      "title": "ScriptDoc",
+      "description": "Structured YouTube video script with version tracking and duration estimate.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceChannelId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 220 },
+        "niche": { "type": "string", "maxLength": 80 },
+        "language": { "type": "string", "maxLength": 20 },
+        "audience": { "type": "string", "maxLength": 200 },
+        "targetMinutes": { "type": "number" },
+        "style": { "type": "string", "maxLength": 80 },
+        "tone": { "type": "string", "maxLength": 80 },
+        "videoType": { "type": "string", "maxLength": 80 },
+        "fullText": { "type": "string", "maxLength": 40000 },
+        "wordCount": { "type": "number" },
+        "estimatedMinutes": { "type": "number" },
+        "version": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "niche", "language", "fullText", "wordCount", "estimatedMinutes", "version", "createdAt", "updatedAt"]
+    },
+    "ThumbnailAsset": {
+      "title": "ThumbnailAsset",
+      "description": "Thumbnail Lab visual concept and 1280x720 composition settings.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceChannelId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 160 },
+        "headlineText": { "type": "string", "maxLength": 120 },
+        "subText": { "type": "string", "maxLength": 120 },
+        "backgroundUrl": { "type": "string", "maxLength": 1000 },
+        "prompt": { "type": "string", "maxLength": 1200 },
+        "textColor": { "type": "string", "maxLength": 32 },
+        "accentColor": { "type": "string", "maxLength": 32 },
+        "fontFamily": { "type": "string", "maxLength": 64 },
+        "notes": { "type": "string", "maxLength": 800 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "headlineText", "backgroundUrl", "createdAt", "updatedAt"]
+    },
+    "ContentProject": {
+      "title": "ContentProject",
+      "description": "Kanban production card for Content Factory and AI Video Studio.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceChannelId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 220 },
+        "channelName": { "type": "string", "maxLength": 140 },
+        "niche": { "type": "string", "maxLength": 80 },
+        "stage": { "type": "string", "enum": ["ideias", "pesquisa", "roteiro", "narracao", "imagens", "edicao", "revisao", "agendado", "publicado"] },
+        "dueDate": { "type": "string", "maxLength": 40 },
+        "assignee": { "type": "string", "maxLength": 120 },
+        "scriptId": { "type": "string", "maxLength": 128 },
+        "thumbnailUrl": { "type": "string", "maxLength": 500 },
+        "notes": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "niche", "stage", "createdAt", "updatedAt"]
+    },
+    "MonetizationProduct": {
+      "title": "MonetizationProduct",
+      "description": "Digital product or affiliate offer linked to a YouTube channel funnel.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceChannelId": { "type": "string", "maxLength": 128 },
+        "kind": { "type": "string", "enum": ["digital", "affiliate"] },
+        "name": { "type": "string", "maxLength": 160 },
+        "category": { "type": "string", "maxLength": 80 },
+        "price": { "type": "number" },
+        "checkoutUrl": { "type": "string", "maxLength": 500 },
+        "description": { "type": "string", "maxLength": 1500 },
+        "clicks": { "type": "number" },
+        "conversions": { "type": "number" },
+        "revenueReported": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "kind", "name", "category", "price", "clicks", "conversions", "revenueReported", "createdAt", "updatedAt"]
+    },
+    "AlertRule": {
+      "title": "AlertRule",
+      "description": "Competitor Alert monitoring rule and notification feed entry.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "channelName": { "type": "string", "maxLength": 140 },
+        "triggerType": { "type": "string", "enum": ["new_video", "topic_surge", "viral_spike", "cadence_change"] },
+        "threshold": { "type": "string", "maxLength": 120 },
+        "frequency": { "type": "string", "enum": ["realtime", "daily", "weekly"] },
+        "message": { "type": "string", "maxLength": 400 },
+        "read": { "type": "boolean" },
+        "active": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "channelName", "triggerType", "frequency", "read", "active", "createdAt", "updatedAt"]
+    },
+    "StrategyPlan": {
+      "title": "StrategyPlan",
+      "description": "AI Content Strategist 30-day editorial plan or competitor intelligence report.",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128, "pattern": "^[a-zA-Z0-9_\\-]+$" },
+        "workspaceChannelId": { "type": "string", "maxLength": 128 },
+        "title": { "type": "string", "maxLength": 200 },
+        "goal": { "type": "string", "maxLength": 300 },
+        "summary": { "type": "string", "maxLength": 8000 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["ownerId", "title", "goal", "summary", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserProfile" },
+      "description": "Private user account profile isolated to owner or admin."
+    },
+    "/channels/{channelId}": {
+      "schema": { "$ref": "#/entities/Channel" },
+      "description": "User-managed YouTube channels."
+    },
+    "/competitors/{competitorId}": {
+      "schema": { "$ref": "#/entities/Competitor" },
+      "description": "Monitored competitor channels."
+    },
+    "/videos/{videoId}": {
+      "schema": { "$ref": "#/entities/TrackedVideo" },
+      "description": "Tracked videos with Viral Score and Outlier metrics."
+    },
+    "/ideas/{ideaId}": {
+      "schema": { "$ref": "#/entities/SavedIdea" },
+      "description": "Saved AI video ideas."
+    },
+    "/scripts/{scriptId}": {
+      "schema": { "$ref": "#/entities/ScriptDoc" },
+      "description": "Video scripts created in AI Script Studio."
+    },
+    "/thumbnails/{thumbnailId}": {
+      "schema": { "$ref": "#/entities/ThumbnailAsset" },
+      "description": "Thumbnail Lab gallery items."
+    },
+    "/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ContentProject" },
+      "description": "Content Factory Kanban cards."
+    },
+    "/products/{productId}": {
+      "schema": { "$ref": "#/entities/MonetizationProduct" },
+      "description": "Digital products and affiliate links."
+    },
+    "/alerts/{alertId}": {
+      "schema": { "$ref": "#/entities/AlertRule" },
+      "description": "Competitor alert rules and notifications."
+    },
+    "/strategies/{strategyId}": {
+      "schema": { "$ref": "#/entities/StrategyPlan" },
+      "description": "Saved 30-day AI strategies and competitor intelligence reports."
+    }
+  }
+}
